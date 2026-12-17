@@ -14,7 +14,7 @@
   },
   "Geoipurl": "https://raw.githubusercontent.com/sxsxkdss/ethernetangel-routing/dist/geoip.dat",
   "Geositeurl": "https://raw.githubusercontent.com/sxsxkdss/ethernetangel-routing/dist/geosite.dat",
-  "LastUpdated": "1797506687",
+  "LastUpdated": "1797506786",
   "DirectSites": [
     "geosite:ea-bt",
     "geosite:ea-direct"

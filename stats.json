@@ -1,11 +1,11 @@
 {
   "counts": {
     "block": 277152,
-    "proxy": 82057,
+    "proxy": 82065,
     "telegram": 14,
     "torrent_hosts": 287,
     "direct": 435,
-    "bytes": 8588376
+    "bytes": 8588541
   },
   "sources": {
     "runet.dat": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geosite.dat",
@@ -304,6 +304,10 @@
     "zhuqiy.com",
     "zone-torrent.net"
   ],
+  "direct_exact": [
+    "nov.ru",
+    "spb.ru"
+  ],
   "runet_categories": {
     "anthropic": 21,
     "category-public-tracker": 262,
@@ -329,7 +333,7 @@
     "youtube": 178
   },
   "output_sha256": {
-    "geosite.dat": "e69b7ee68b42c294553e462b93d86bc7f32382f066f837219388051f91fd310e",
+    "geosite.dat": "759a8b822647b2a21c556e681d04ffb839df04fee4e6c09c2f4f02f29dc53e5b",
     "geoip.dat": "ddfd995a23ed0778497f1b3ef6175aae67799121e0706d7c4c1bec5383fbb80a"
   },
   "checks": {
