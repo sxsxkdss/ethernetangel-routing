@@ -13,9 +13,13 @@ import re
 import time
 import urllib.request
 
+import runet
+
 REPO = os.environ.get("GITHUB_REPOSITORY", "sxsxkdss/ethernetangel-routing")
 BASE = f"https://raw.githubusercontent.com/{REPO}/dist"
 SOURCE = {
+    "runet.dat": runet.URL,
+    "runet.sha256": runet.URL + ".sha256sum",
     "multi.txt": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/multi.txt",
     "tif.mini.txt": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/tif.mini.txt",
     "refilter.txt": "https://raw.githubusercontent.com/1andrevich/Re-filter-lists/main/domains_all.lst",
@@ -47,6 +51,12 @@ BT_APPS = {
                    com.bittorrent.client.pro com.biglybt.android.client""".split(),
 }
 PROBES = {
+    "github.com": "proxy",
+    "githubassets.com": "proxy",
+    "play.googleapis.com": "proxy",
+    "audio-ak-spotify-com.akamaized.net": "proxy",
+    "ai.google.dev": "proxy",
+    "claude.app": "proxy",
     "www.youtube.com": "proxy",
     "rr1.googlevideo.com": "proxy",
     "i.ytimg.com": "proxy",
@@ -61,6 +71,9 @@ PROBES = {
     "ipv4announce.sktorrent.eu": "direct",
     "bt.rutracker.org": "direct",
     "router.bittorrent.com": "direct",
+    "bt.t-ru.org": "direct",
+    "tracker.openwebtorrent.com": "direct",
+    "bttracker.debian.org": "direct",
     "example.org": "direct",
     "gosuslugi.ru": "direct",
     "sberbank.ru": "direct",
@@ -78,14 +91,15 @@ def require(ok, message):
 
 
 def load(name, cache):
+    limit = (128 if name == "runet.dat" else 24) * 1024 * 1024
     if cache:
         return (cache / name).read_bytes()
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(SOURCE[name], timeout=40) as resp:
-                data = resp.read(24 * 1024 * 1024)
+            with urllib.request.urlopen(SOURCE[name], timeout=90) as resp:
+                data = resp.read(limit + 1)
                 require(
-                    len(data) < 24 * 1024 * 1024 and resp.url.startswith("https://"),
+                    len(data) <= limit and resp.url.startswith("https://"),
                     name,
                 )
                 return data
@@ -158,22 +172,56 @@ def group(code, records):
     return field(1, field(1, code.encode()) + b"".join(field(2, r) for r in records))
 
 
-def bt_records():
-    return group(
-        "EA-BT", (bytes([8, 3]) + field(2, x.encode()) for x in sorted(BT_HOSTS))
-    )
+def matches_names(host, names):
+    return host in names.exact or matches(host, names.suffix)
 
 
-def decide(s, block, direct, proxy):
-    if matches(s, block):
+def decide(host, block, direct, proxy, trackers):
+    if matches(host, block):
         return "block"
-    if s in BT_HOSTS or matches(s, direct):
+    if matches_names(host, trackers) or matches_names(host, direct):
         return "direct"
-    return "proxy" if matches(s, proxy) else "direct"
+    return "proxy" if matches_names(host, proxy) else "direct"
 
 
-def geosite(code, domains):
-    return group(code, (b"\x08\x02" + field(2, x.encode()) for x in sorted(domains)))
+def merge_rules(cfg, ads, threat, filtered, groups):
+    manual = set(cfg["direct"])
+    # Only manual allow/direct overrides HaGeZi. Remote lists cannot unblock a host.
+    block = exclude(ads | threat | set(cfg["block"]), set(cfg["allow"]) | manual)
+    direct = runet.Names(suffix=manual)
+    direct.include(groups[runet.INSIDE])
+    trackers = runet.Names(exact=set(BT_HOSTS))
+    trackers.include(groups[runet.TRACKERS])
+    proxy = runet.Names(suffix=filtered | set(cfg["proxy"]))
+    for key in runet.PROXY:
+        proxy.include(groups[key])
+
+    # Remove shadowed proxy suffixes. A full-host exception still allows
+    # subdomains to match their own proxy rule.
+    def overridden(host):
+        return any(
+            matches(host, items) for items in (block, direct.suffix, trackers.suffix)
+        )
+
+    proxy.suffix = {host for host in proxy.suffix if not overridden(host)}
+    proxy.exact = {
+        host
+        for host in proxy.exact
+        if host not in direct.exact
+        and host not in trackers.exact
+        and not overridden(host)
+        and not matches(host, proxy.suffix)
+    }
+    return block, direct, proxy, trackers
+
+
+def geosite(code, names):
+    records = (
+        bytes([8, kind]) + field(2, host.encode())
+        for kind, values in ((2, names.suffix), (3, names.exact))
+        for host in sorted(values)
+    )
+    return group(code, records)
 
 
 def geoip(code, networks):
@@ -215,7 +263,9 @@ def profile(base, stamp):
 
 def build(out, base, cfg, cache=None):
     require(re.fullmatch(r"https://[a-zA-Z0-9./_-]+", base), "Нужен базовый URL HTTPS")
-    require(set(cfg) == {"direct","allow","proxy","block"}, "Неверные ключи rules.json")
+    require(
+        set(cfg) == {"direct", "allow", "proxy", "block"}, "Неверные ключи rules.json"
+    )
     for names in cfg.values():
         require(
             isinstance(names, list) and all(valid(s) for s in names),
@@ -236,29 +286,35 @@ def build(out, base, cfg, cache=None):
         ),
         "Некорректный список Telegram",
     )
-    direct = set(cfg["direct"])
-    block = exclude(ads | threat | set(cfg["block"]), set(cfg["allow"]) | direct)
-    proxy = exclude(filtered | set(cfg["proxy"]), direct)
+    groups = runet.verified(raw["runet.dat"], raw["runet.sha256"], valid)
+    block, direct, proxy, trackers = merge_rules(cfg, ads, threat, filtered, groups)
 
     def route(s):
-        return decide(s, block, direct, proxy)
+        return decide(s, block, direct, proxy, trackers)
 
     require(
-        all(valid(host) and route(host) != "proxy" for host in BT_HOSTS),
+        all(
+            valid(host) and route(host) != "proxy"
+            for host in trackers.suffix | trackers.exact
+        ),
         "Проверь BitTorrent",
+    )
+    require(
+        all(route(host) != "proxy" for host in direct.suffix | direct.exact),
+        "Проверь прямые маршруты",
     )
     for s, expected in PROBES.items():
         require(route(s) == expected, f"{s} → {route(s)} вместо {expected}")
     require(
-        not (block | proxy)
+        not (block | proxy.suffix | direct.suffix | trackers.suffix)
         & {"com.ru", "co.uk", "com.ua", "com.au", "co.jp", "org.uk"},
         "Слишком широкое правило",
     )
     site = (
-        geosite("EA-BLOCK", block)
+        geosite("EA-BLOCK", runet.Names(suffix=block))
         + geosite("EA-PROXY", proxy)
         + geosite("EA-DIRECT", direct)
-        + bt_records()
+        + geosite("EA-BT", trackers)
     )
     require(len(site) < 24 * 1024 * 1024, "Слишком большой geosite")
     ip = geoip("TELEGRAM", telegram) + geoip(
@@ -287,13 +343,19 @@ def build(out, base, cfg, cache=None):
         block=len(block),
         proxy=len(proxy),
         telegram=len(telegram),
-        torrent_hosts=len(BT_HOSTS),
+        torrent_hosts=len(trackers.suffix | trackers.exact),
+        direct=len(direct),
         bytes=len(site),
     )
     stats = dict(
         counts=counts,
         sources=SOURCE,
-        direct_torrent_hosts=sorted(BT_HOSTS),
+        direct_torrent_hosts=sorted(trackers.suffix | trackers.exact),
+        runet_categories={k: len(groups[k]) for k in sorted(groups)},
+        output_sha256={
+            "geosite.dat": hashlib.sha256(site).hexdigest(),
+            "geoip.dat": hashlib.sha256(ip).hexdigest(),
+        },
         checks=PROBES,
         sha256={k: hashlib.sha256(v).hexdigest() for k, v in raw.items()},
     )
@@ -319,7 +381,8 @@ def build(out, base, cfg, cache=None):
         else Path("/usr/share/common-licenses/GPL-3").read_bytes()
     )
     for name, data in raw.items():
-        (out / name).write_bytes(data)
+        if name not in ("runet.dat", "runet.sha256"):
+            (out / name).write_bytes(data)
     print(counts, flush=True)
     return link
 
@@ -344,9 +407,12 @@ def header():
     )
 
 
-
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
-    cli.add_argument("--cache",type=Path)
+    cli.add_argument(
+        "--cache",
+        type=Path,
+        help="Local input directory with all files in SOURCE, including runet.dat and runet.sha256",
+    )
     opt = cli.parse_args()
     build(Path("dist"), BASE, json.loads(Path("rules.json").read_text()), opt.cache)

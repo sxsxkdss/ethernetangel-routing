@@ -1,4 +1,6 @@
 import base64
+import hashlib
+import runet
 import json
 from pathlib import Path
 import unittest
@@ -28,14 +30,57 @@ class Routing(unittest.TestCase):
 
     def test_tracker_priority(self):
         for host in e.BT_HOSTS:
-            self.assertEqual(
-                e.decide(host, set(), set(), {host, host.split(".", 1)[1]}), "direct"
+            args = (
+                runet.Names(),
+                runet.Names({host, host.split(".", 1)[1]}),
+                runet.Names(exact={host}),
             )
-            self.assertEqual(e.decide(host, {host}, set(), {host}), "block")
+            self.assertEqual(e.decide(host, set(), *args), "direct")
+            self.assertEqual(e.decide(host, {host}, *args), "block")
+            self.assertEqual(e.decide("www." + host, set(), *args), "proxy")
         self.assertEqual(
-            e.decide("www.rutracker.org", set(), set(), {"rutracker.org"}), "proxy"
+            e.decide("example.org", set(), runet.Names(), runet.Names(), runet.Names()),
+            "direct",
         )
-        self.assertEqual(e.decide("example.org", set(), set(), set()), "direct")
+
+    def test_merge_precedence(self):
+        groups = {key: runet.Names() for key in runet.SELECTED}
+        groups["ru-blocked"].suffix.update({"example.com", "blocked.net", "manual.net"})
+        groups["github"].exact.add("files.cdn.net")
+        groups[runet.INSIDE].suffix.add("inside.example.com")
+        groups[runet.TRACKERS].exact.update({"bt.example.com", "blocked.net"})
+        cfg = dict(block=[], proxy=[], allow=[], direct=["manual.net"])
+        rules = e.merge_rules(cfg, set(), {"blocked.net"}, set(), groups)
+        for host, expected in {
+            "bt.example.com": "direct",
+            "x.bt.example.com": "proxy",
+            "inside.example.com": "direct",
+            "a.inside.example.com": "direct",
+            "blocked.net": "block",
+            "manual.net": "direct",
+            "files.cdn.net": "proxy",
+            "other.files.cdn.net": "direct",
+        }.items():
+            self.assertEqual(e.decide(host, *rules), expected, host)
+
+    def test_selected_sections(self):
+        data = e.geosite("keep", runet.Names({"example.org"}, {"exact.example.net"}))
+        data += e.geosite("ru-blocked-all", runet.Names({"unused.net"}))
+        self.assertEqual(
+            runet.extract(data, {"keep"}, e.valid),
+            {"keep": runet.Names({"example.org"}, {"exact.example.net"})},
+        )
+        with self.assertRaises(ValueError):
+            runet.extract(data, {"missing"}, e.valid)
+        with self.assertRaises(ValueError):
+            runet.extract(data + data, {"keep"}, e.valid)
+
+    def test_bad_source(self):
+        for buf in (b"\x80", b"\x0a\x7fabc", b"\x00", b"\x0f"):
+            with self.assertRaises(ValueError):
+                list(runet.fields(memoryview(buf)))
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            runet.verified(b"invalid", b"0" * 64 + b"  geosite.dat", e.valid)
 
     def test_app_headers(self):
         self.assertNotIn("routing", e.header())
@@ -67,13 +112,33 @@ class Routing(unittest.TestCase):
         self.assertTrue(link.startswith(head))
         p = json.loads(base64.b64decode(link[len(head) :], validate=True))
         self.assertEqual(p, json.loads((root / "profile.json").read_text()))
-        self.assertEqual(p["Geoipurl"], e.BASE+"/geoip.dat")
-        self.assertEqual(p["Geositeurl"], e.BASE+"/geosite.dat")
-        self.assertEqual((root/"torrent-apps.conf").read_text(),e.header())
+        self.assertEqual(p["Geoipurl"], e.BASE + "/geoip.dat")
+        self.assertEqual(p["Geositeurl"], e.BASE + "/geosite.dat")
+        self.assertEqual((root / "torrent-apps.conf").read_text(), e.header())
         self.assertFalse(p["GlobalProxy"])
         self.assertEqual(p["RouteOrder"], "block-direct-proxy")
         self.assertIn("geosite:ea-bt", p["DirectSites"])
-        self.assertIn(e.bt_records(), (root / "geosite.dat").read_bytes())
+        site = (root / "geosite.dat").read_bytes()
+        stats = json.loads((root / "stats.json").read_text())
+        self.assertEqual(set(stats["runet_categories"]), runet.SELECTED)
+        self.assertEqual(
+            hashlib.sha256(site).hexdigest(), stats["output_sha256"]["geosite.dat"]
+        )
+        groups = runet.extract(
+            site, {"ea-bt", "ea-direct", "ea-proxy", "ea-block"}, e.valid
+        )
+        self.assertTrue(e.BT_HOSTS.issubset(groups["ea-bt"].exact))
+        self.assertEqual(len(groups["ea-proxy"]), stats["counts"]["proxy"])
+        self.assertEqual(len(groups["ea-block"]), stats["counts"]["block"])
+        for host, expected in e.PROBES.items():
+            got = e.decide(
+                host,
+                groups["ea-block"].suffix,
+                groups["ea-direct"],
+                groups["ea-proxy"],
+                groups["ea-bt"],
+            )
+            self.assertEqual(got, expected, host)
         self.assertIn(link, (root / "index.html").read_text())
         for file in ("geosite.dat", "geoip.dat"):
             raw = (root / file).read_bytes()
