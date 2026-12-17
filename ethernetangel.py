@@ -169,7 +169,7 @@ def field(tag, data):
 
 
 def group(code, records, code_tag):
-    encoded = code.lower().encode()
+    encoded = code.encode()
     return field(
         1,
         field(1, encoded)
