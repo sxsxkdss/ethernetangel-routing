@@ -58,6 +58,9 @@ def build(out: Path, cfg: dict):
     out.mkdir(parents=True, exist_ok=True)
     (out / "routing.txt").write_text(link + "\n")
     (out / "profile.json").write_text(json.dumps(p, indent=2, ensure_ascii=False) + "\n")
+    stats = {"counts": {"block": len(block_sites), "direct": len(direct_sites), "proxy": len(proxy_sites)}}
+    (out / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
+
     print("OK, link length:", len(link))
     return link
 
