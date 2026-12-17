@@ -188,13 +188,23 @@ def merge_rules(cfg, ads, threat, filtered, groups):
     manual = set(cfg["direct"])
     # Only manual allow/direct overrides HaGeZi. Remote lists cannot unblock a host.
     block = exclude(ads | threat | set(cfg["block"]), set(cfg["allow"]) | manual)
-    direct = runet.Names(suffix=manual)
+    direct = runet.Names(suffix=manual.copy())
     direct.include(groups[runet.INSIDE])
     trackers = runet.Names(exact=set(BT_HOSTS))
     trackers.include(groups[runet.TRACKERS])
     proxy = runet.Names(suffix=filtered | set(cfg["proxy"]))
     for key in runet.PROXY:
         proxy.include(groups[key])
+
+    # A regional zone such as spb.ru also hosts unrelated sites. Keep its
+    # apex direct without overriding a more specific proxy destination.
+    for host in proxy.suffix | proxy.exact:
+        parent = host.partition(".")[2]
+        while "." in parent:
+            if parent in direct.suffix and parent not in manual:
+                direct.suffix.remove(parent)
+                direct.exact.add(parent)
+            parent = parent.partition(".")[2]
 
     # Remove shadowed proxy suffixes. A full-host exception still allows
     # subdomains to match their own proxy rule.
@@ -351,6 +361,7 @@ def build(out, base, cfg, cache=None):
         counts=counts,
         sources=SOURCE,
         direct_torrent_hosts=sorted(trackers.suffix | trackers.exact),
+        direct_exact=sorted(direct.exact),
         runet_categories={k: len(groups[k]) for k in sorted(groups)},
         output_sha256={
             "geosite.dat": hashlib.sha256(site).hexdigest(),

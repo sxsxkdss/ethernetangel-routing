@@ -63,6 +63,26 @@ class Routing(unittest.TestCase):
         }.items():
             self.assertEqual(e.decide(host, *rules), expected, host)
 
+    def test_regional_parent_keeps_specific_proxy(self):
+        groups = {key: runet.Names() for key in runet.SELECTED}
+        groups[runet.INSIDE].suffix.update({"spb.ru", "nov.ru", "manual.net"})
+        groups["github"].exact.add("files.host.nov.ru")
+        cfg = dict(block=[], proxy=[], allow=[], direct=["manual.net"])
+        rules = e.merge_rules(
+            cfg, set(), set(), {"demo.spb.ru", "a.manual.net"}, groups
+        )
+        for host, expected in {
+            "spb.ru": "direct",
+            "nov.ru": "direct",
+            "other.spb.ru": "direct",
+            "demo.spb.ru": "proxy",
+            "a.demo.spb.ru": "proxy",
+            "files.host.nov.ru": "proxy",
+            "other.host.nov.ru": "direct",
+            "a.manual.net": "direct",
+        }.items():
+            self.assertEqual(e.decide(host, *rules), expected, host)
+
     def test_selected_sections(self):
         data = e.geosite("keep", runet.Names({"example.org"}, {"exact.example.net"}))
         data += e.geosite("ru-blocked-all", runet.Names({"unused.net"}))
