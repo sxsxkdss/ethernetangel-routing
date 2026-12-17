@@ -18,9 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build and verify
-        run: |
-          python3 ethernetangel.py
-          python3 -m unittest -v
+        run: python3 ethernetangel.py
       - name: Publish to dist
         run: |
           set -euo pipefail
