@@ -16,24 +16,25 @@ import urllib.request
 import runet
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "sxsxkdss/ethernetangel-routing")
-BASE = f"https://githubusercontent.com{REPO}/dist"
+BASE = f"https://raw.githubusercontent.com/{REPO}/dist"
 SOURCE = {
     "runet.dat": runet.URL,
     "runet.sha256": runet.URL + ".sha256sum",
-    "multi.txt": "https://githubusercontent.com",
-    "tif.mini.txt": "https://githubusercontent.com",
-    "refilter.txt": "https://githubusercontent.com",
-    "telegram.txt": "https://telegram.org",
+    "multi.txt": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/multi.txt",
+    "tif.mini.txt": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/tif.mini.txt",
+    "refilter.txt": "https://raw.githubusercontent.com/1andrevich/Re-filter-lists/main/domains_all.lst",
+    "telegram.txt": "https://core.telegram.org/resources/cidr.txt",
 }
+# Only specific announce and DHT hosts. A tracker site may also serve web pages.
 BT_HOSTS = frozenset("""
-https://bittorrent.com https://utorrent.com https://transmissionbt.com dht.libtorrent.org
-https://aelitis.com https://bitcomet.com tracker.opentrackr.org https://opentrackr.com
-https://openbittorrent.com open.stealth.si https://demonii.com tracker.torrent.eu.org
-tracker-udp.gbitt.info open.tracker.cl https://desync.com tracker.qu.ax
-tracker.dler.org https://dler.com tracker2.dler.org tracker.bittor.pw
-tracker.torrents.observer tracker.renfei.net https://openwebtorrent.com
+router.bittorrent.com router.utorrent.com dht.transmissionbt.com dht.libtorrent.org
+dht.aelitis.com router.bitcomet.com tracker.opentrackr.org tracker.opentrackr.com
+tracker.openbittorrent.com open.stealth.si open.demonii.com tracker.torrent.eu.org
+tracker-udp.gbitt.info open.tracker.cl exodus.desync.com tracker.qu.ax
+tracker.dler.org tracker.dler.com tracker2.dler.org tracker.bittor.pw
+tracker.torrents.observer tracker.renfei.net tracker.openwebtorrent.com
 tracker.webtorrent.dev tracker.btorrent.xyz tracker.fastcast.nz ipv4announce.sktorrent.eu
-bt1.archive.org bt2.archive.org bttracker.debian.org https://ubuntu.com
+bt1.archive.org bt2.archive.org bttracker.debian.org torrent.ubuntu.com
 tracker.rutor.info tracker.rutor.is tracker.rutracker.org bt.rutracker.org
 bt.t-ru.org bt2.t-ru.org bt3.t-ru.org bt4.t-ru.org
 """.split())
@@ -52,26 +53,26 @@ BT_APPS = {
 PROBES = {
     "github.com": "proxy",
     "githubassets.com": "proxy",
-    "https://googleapis.com": "proxy",
+    "play.googleapis.com": "proxy",
     "audio-ak-spotify-com.akamaized.net": "proxy",
     "ai.google.dev": "proxy",
     "claude.app": "proxy",
-    "https://youtube.com": "proxy",
-    "https://googlevideo.com": "proxy",
-    "https://ytimg.com": "proxy",
-    "https://googleapis.com": "proxy",
+    "www.youtube.com": "proxy",
+    "rr1.googlevideo.com": "proxy",
+    "i.ytimg.com": "proxy",
+    "youtubei.googleapis.com": "proxy",
     "web.telegram.org": "proxy",
     "discord.com": "proxy",
     "chatgpt.com": "proxy",
-    "https://youtube.com": "block",
+    "ads.youtube.com": "block",
     "ad.doubleclick.net": "block",
-    "https://google-analytics.com": "block",
+    "www.google-analytics.com": "block",
     "tracker.opentrackr.org": "direct",
     "ipv4announce.sktorrent.eu": "direct",
     "bt.rutracker.org": "direct",
-    "https://bittorrent.com": "direct",
+    "router.bittorrent.com": "direct",
     "bt.t-ru.org": "direct",
-    "https://openwebtorrent.com": "direct",
+    "tracker.openwebtorrent.com": "direct",
     "bttracker.debian.org": "direct",
     "example.org": "direct",
     "gosuslugi.ru": "direct",
@@ -144,6 +145,7 @@ def matches(s, rules):
 
 
 def exclude(rules, allowed):
+    # A suffix rule cannot express a hole, so never silently unblock a whole parent.
     baseline = rules - allowed
     for name in allowed:
         require(
@@ -190,6 +192,7 @@ def decide(host, block, direct, proxy, trackers):
 
 def merge_rules(cfg, ads, threat, filtered, groups):
     manual = set(cfg["direct"])
+    # Only manual allow/direct overrides HaGeZi. Remote lists cannot unblock a host.
     block = exclude(ads | threat | set(cfg["block"]), set(cfg["allow"]) | manual)
     direct = runet.Names(suffix=manual.copy())
     direct.include(groups[runet.INSIDE])
@@ -199,6 +202,8 @@ def merge_rules(cfg, ads, threat, filtered, groups):
     for key in runet.PROXY:
         proxy.include(groups[key])
 
+    # A regional zone such as spb.ru also hosts unrelated sites. Keep its
+    # apex direct without overriding a more specific proxy destination.
     for host in proxy.suffix | proxy.exact:
         parent = host.partition(".")[2]
         while "." in parent:
@@ -207,6 +212,8 @@ def merge_rules(cfg, ads, threat, filtered, groups):
                 direct.exact.add(parent)
             parent = parent.partition(".")[2]
 
+    # Remove shadowed proxy suffixes. A full-host exception still allows
+    # subdomains to match their own proxy rule.
     def overridden(host):
         return any(
             matches(host, items) for items in (block, direct.suffix, trackers.suffix)
@@ -250,10 +257,10 @@ def profile(base, stamp):
         GlobalProxy=False,
         RouteOrder="block-direct-proxy",
         RemoteDNSType="DoH",
-        RemoteDNSDomain="https://cloudflare-dns.com",
+        RemoteDNSDomain="https://cloudflare-dns.com/dns-query",
         RemoteDNSIP="1.1.1.1",
         DomesticDNSType="DoH",
-        DomesticDNSDomain="https://dns.google",
+        DomesticDNSDomain="https://dns.google/dns-query",
         DomesticDNSIP="8.8.8.8",
         DnsHosts={"dns.google": "8.8.8.8", "cloudflare-dns.com": "1.1.1.1"},
         Geoipurl=base + "/geoip.dat",
@@ -294,128 +301,136 @@ def build(out, base, cfg, cache=None):
             and ipaddress.ip_network(net).prefixlen >= (24 if ":" in net else 16)
             for net in telegram
         ),
-"Некорректный список Telegram",
-)
-groups = runet.verified(raw["runet.dat"], raw["runet.sha256"], valid)
-block, direct, proxy, trackers = merge_rules(cfg, ads, threat, filtered, groups)
-def route(s):
-return decide(s, block, direct, proxy, trackers)
-require(
-all(
-valid(host) and route(host) != "proxy"
-for host in trackers.suffix | trackers.exact
-),
-"Проверь BitTorrent",
-)
-require(
-all(route(host) != "proxy" for host in direct.suffix | direct.exact),
-"Проверь прямые маршруты",
-)
-for s, expected in PROBES.items():
-require(route(s) == expected, f"{s} → {route(s)} вместо {expected}")
-require(
-not (block | proxy.suffix | direct.suffix | trackers.suffix)
-& {"com.ru", "co.uk", "com.ua", "com.au", "co.jp", "org.uk"},
-"Слишком широкое правило",
-)
-site = (
-geosite("ea-block", runet.Names(suffix=block))
-+ geosite("ea-proxy", proxy)
-+ geosite("ea-direct", direct)
-+ geosite("ea-bt", trackers)
-)
-require(len(site) < 24 * 1024 * 1024, "Слишком большой geosite")
-ip = geoip("telegram", telegram) + geoip(
-"private",
-[
-"10.0.0.0/8",
-"172.16.0.0/12",
-"192.168.0.0/16",
-"127.0.0.0/8",
-"169.254.0.0/16",
-"100.64.0.0/10",
-"224.0.0.0/4",
-"::1/128",
-"fc00::/7",
-"fe80::/10",
-"ff00::/8",
-],
-)
-p = profile(base, int(time.time()))
-link = (
-"happ://routing/onadd/"
-+ base64.b64encode(json.dumps(p, separators=(",", ":")).encode()).decode()
-)
-require(len(link) < 3000, "Слишком длинный заголовок")
-counts = dict(
-block=len(block),
-proxy=len(proxy),
-telegram=len(telegram),
-torrent_hosts=len(trackers.suffix | trackers.exact),
-direct=len(direct),
-bytes=len(site),
-)
-stats = dict(
-counts=counts,
-sources=SOURCE,
-direct_torrent_hosts=sorted(trackers.suffix | trackers.exact),
-direct_exact=sorted(direct.exact),
-runet_categories={k: len(groups[k]) for k in sorted(groups)},
-output_sha256={
-"geosite.dat": hashlib.sha256(site).hexdigest(),
-"geoip.dat": hashlib.sha256(ip).hexdigest(),
-},
-checks=PROBES,
-sha256={k: hashlib.sha256(v).hexdigest() for k, v in raw.items()},
-)
-out.mkdir(exist_ok=True, parents=True)
-(out / "torrent-apps.conf").write_text(header())
-(out / "geosite.dat").write_bytes(site)
-(out / "geoip.dat").write_bytes(ip)
-(out / "routing.txt").write_text(link + "\n")
-(out / "index.html").write_text(
-''
-''
-"ethernetangelbody{background:#070707;color:#aaa;"
-"text-align:center;margin:26vh auto;font:18px Georgia,serif}a{color:#eee}"
-"small{display:block;margin:2em}ethernetangel"
-f'Добавить правила в Happ'
-'Скопировать ссылку вручную'
-)
-(out / "profile.json").write_text(json.dumps(p, indent=2) + "\n")
-(out / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
-(out / "LICENSE").write_bytes(
-Path(file).with_name("LICENSE").read_bytes()
-if Path(file).with_name("LICENSE").is_file()
-else Path("/usr/share/common-licenses/GPL-3").read_bytes()
-)
-for name, data in raw.items():
-if name not in ("runet.dat", "runet.sha256"):
-(out / name).write_bytes(data)
-print(counts, flush=True)
-return link
+        "Некорректный список Telegram",
+    )
+    groups = runet.verified(raw["runet.dat"], raw["runet.sha256"], valid)
+    block, direct, proxy, trackers = merge_rules(cfg, ads, threat, filtered, groups)
+
+    def route(s):
+        return decide(s, block, direct, proxy, trackers)
+
+    require(
+        all(
+            valid(host) and route(host) != "proxy"
+            for host in trackers.suffix | trackers.exact
+        ),
+        "Проверь BitTorrent",
+    )
+    require(
+        all(route(host) != "proxy" for host in direct.suffix | direct.exact),
+        "Проверь прямые маршруты",
+    )
+    for s, expected in PROBES.items():
+        require(route(s) == expected, f"{s} → {route(s)} вместо {expected}")
+    require(
+        not (block | proxy.suffix | direct.suffix | trackers.suffix)
+        & {"com.ru", "co.uk", "com.ua", "com.au", "co.jp", "org.uk"},
+        "Слишком широкое правило",
+    )
+    site = (
+        geosite("EA-BLOCK", runet.Names(suffix=block))
+        + geosite("EA-PROXY", proxy)
+        + geosite("EA-DIRECT", direct)
+        + geosite("EA-BT", trackers)
+    )
+    require(len(site) < 24 * 1024 * 1024, "Слишком большой geosite")
+    ip = geoip("TELEGRAM", telegram) + geoip(
+        "PRIVATE",
+        [
+            "10.0.0.0/8",
+            "172.16.0.0/12",
+            "192.168.0.0/16",
+            "127.0.0.0/8",
+            "169.254.0.0/16",
+            "100.64.0.0/10",
+            "224.0.0.0/4",
+            "::1/128",
+            "fc00::/7",
+            "fe80::/10",
+            "ff00::/8",
+        ],
+    )
+    p = profile(base, int(time.time()))
+    link = (
+        "happ://routing/onadd/"
+        + base64.b64encode(json.dumps(p, separators=(",", ":")).encode()).decode()
+    )
+    require(len(link) < 3000, "Слишком длинный заголовок")
+    counts = dict(
+        block=len(block),
+        proxy=len(proxy),
+        telegram=len(telegram),
+        torrent_hosts=len(trackers.suffix | trackers.exact),
+        direct=len(direct),
+        bytes=len(site),
+    )
+    stats = dict(
+        counts=counts,
+        sources=SOURCE,
+        direct_torrent_hosts=sorted(trackers.suffix | trackers.exact),
+        direct_exact=sorted(direct.exact),
+        runet_categories={k: len(groups[k]) for k in sorted(groups)},
+        output_sha256={
+            "geosite.dat": hashlib.sha256(site).hexdigest(),
+            "geoip.dat": hashlib.sha256(ip).hexdigest(),
+        },
+        checks=PROBES,
+        sha256={k: hashlib.sha256(v).hexdigest() for k, v in raw.items()},
+    )
+    out.mkdir(exist_ok=True, parents=True)
+    (out / "torrent-apps.conf").write_text(header())
+    (out / "geosite.dat").write_bytes(site)
+    (out / "geoip.dat").write_bytes(ip)
+    (out / "routing.txt").write_text(link + "\n")
+    (out / "index.html").write_text(
+        '<!doctype html><html lang="ru"><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        "<title>ethernetangel</title><style>body{background:#070707;color:#aaa;"
+        "text-align:center;margin:26vh auto;font:18px Georgia,serif}a{color:#eee}"
+        "small{display:block;margin:2em}</style><h2>ethernetangel</h2>"
+        f'<a href="{link}">Добавить правила в Happ</a>'
+        '<small><a href="routing.txt">Скопировать ссылку вручную</a></small></html>'
+    )
+    (out / "profile.json").write_text(json.dumps(p, indent=2) + "\n")
+    (out / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
+    (out / "LICENSE").write_bytes(
+        Path(__file__).with_name("LICENSE").read_bytes()
+        if Path(__file__).with_name("LICENSE").is_file()
+        else Path("/usr/share/common-licenses/GPL-3").read_bytes()
+    )
+    for name, data in raw.items():
+        if name not in ("runet.dat", "runet.sha256"):
+            (out / name).write_bytes(data)
+    print(counts, flush=True)
+    return link
+
+
 def app_headers():
-result = {}
-for platform, applications in BT_APPS.items():
-suffix = "" if platform == "android" else "-" + platform
-key = "per-app-proxy-list" + suffix + ("-add" if suffix else "")
-result["per-app-proxy-mode" + suffix] = "bypass"
-require(
-all(re.fullmatch(r"[a-z0-9._-]+", entry) for entry in applications),
-"Недопустимый ID",
-)
-result[key] = ",".join(applications)
-return result
+    result = {}
+    for platform, applications in BT_APPS.items():
+        suffix = "" if platform == "android" else "-" + platform
+        key = "per-app-proxy-list" + suffix + ("-add" if suffix else "")
+        result["per-app-proxy-mode" + suffix] = "bypass"
+        require(
+            all(re.fullmatch(r"[a-z0-9._-]+", entry) for entry in applications),
+            "Недопустимый ID",
+        )
+        result[key] = ",".join(applications)
+    return result
+
+
 def header():
-return "".join(
-f'add_header {name} "{value}";\n' for name, value in app_headers().items()
-)
-if name == "main":
-cli = argparse.ArgumentParser()
-cli.add_argument(
-"--cache",
-type=Path,
-help="Local input directory with all files in SOURCE, including runet.dat and runet.sha256",
-)
-opt = cli.parse_args()
-build(Path("dist"), BASE, json.loads(Path("rules.json").read_text()), opt.cache)
+    return "".join(
+        f'add_header {name} "{value}";\n' for name, value in app_headers().items()
+    )
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser()
+    cli.add_argument(
+        "--cache",
+        type=Path,
+        help="Local input directory with all files in SOURCE, including runet.dat and runet.sha256",
+    )
+    opt = cli.parse_args()
+    build(Path("dist"), BASE, json.loads(Path("rules.json").read_text()), opt.cache)
