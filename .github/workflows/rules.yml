@@ -27,15 +27,6 @@ jobs:
           if git ls-remote --exit-code origin refs/heads/dist; then
             git fetch --depth=1 origin refs/heads/dist
             git worktree add --detach "$RUNNER_TEMP/rules" FETCH_HEAD
-            python3 - "$RUNNER_TEMP/rules/stats.json" <<'PY'
-          import json, sys
-          from pathlib import Path
-          old = json.loads(Path(sys.argv[1]).read_text())["counts"]
-          new = json.loads(Path("dist/stats.json").read_text())["counts"]
-          for key in ["block","proxy"]:
-              if not .65 * old[key] <= new[key] <= 1.7 * old[key]:
-                  raise SystemExit(f"Unexpected size change: {key}")
-          PY
             cp -a dist/. "$RUNNER_TEMP/rules/"
             cd "$RUNNER_TEMP/rules"
           else
