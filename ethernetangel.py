@@ -25,7 +25,6 @@ SOURCE = {
     "refilter.txt": "https://githubusercontent.com",
     "telegram.txt": "https://telegram.org",
 }
-# Only specific announce and DHT hosts. A tracker site may also serve web pages.
 BT_HOSTS = frozenset("""
 https://bittorrent.com https://utorrent.com https://transmissionbt.com dht.libtorrent.org
 https://aelitis.com https://bitcomet.com tracker.opentrackr.org https://opentrackr.com
@@ -145,7 +144,6 @@ def matches(s, rules):
 
 
 def exclude(rules, allowed):
-    # A suffix rule cannot express a hole, so never silently unblock a whole parent.
     baseline = rules - allowed
     for name in allowed:
         require(
@@ -192,7 +190,6 @@ def decide(host, block, direct, proxy, trackers):
 
 def merge_rules(cfg, ads, threat, filtered, groups):
     manual = set(cfg["direct"])
-    # Only manual allow/direct overrides HaGeZi. Remote lists cannot unblock a host.
     block = exclude(ads | threat | set(cfg["block"]), set(cfg["allow"]) | manual)
     direct = runet.Names(suffix=manual.copy())
     direct.include(groups[runet.INSIDE])
@@ -202,8 +199,6 @@ def merge_rules(cfg, ads, threat, filtered, groups):
     for key in runet.PROXY:
         proxy.include(groups[key])
 
-    # A regional zone such as spb.ru also hosts unrelated sites. Keep its
-    # apex direct without overriding a more specific proxy destination.
     for host in proxy.suffix | proxy.exact:
         parent = host.partition(".")[2]
         while "." in parent:
@@ -212,8 +207,6 @@ def merge_rules(cfg, ads, threat, filtered, groups):
                 direct.exact.add(parent)
             parent = parent.partition(".")[2]
 
-    # Remove shadowed proxy suffixes. A full-host exception still allows
-    # subdomains to match their own proxy rule.
     def overridden(host):
         return any(
             matches(host, items) for items in (block, direct.suffix, trackers.suffix)
@@ -289,18 +282,18 @@ def build(out, base, cfg, cache=None):
             "Проверь домены rules.json",
         )
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-raw = dict(zip(SOURCE, pool.map(lambda key: load(key, cache), SOURCE)))
-ads = parse(raw["multi.txt"], True, 70000)
-threat = parse(raw["tif.mini.txt"], True, 25000)
-filtered = parse(raw["refilter.txt"], False, 15000)
-telegram = raw["telegram.txt"].decode().split()
-require(
-5 <= len(telegram) <= 100
-and all(
-ipaddress.ip_network(net).is_global
-and ipaddress.ip_network(net).prefixlen >= (24 if ":" in net else 16)
-for net in telegram
-),
+        raw = dict(zip(SOURCE, pool.map(lambda key: load(key, cache), SOURCE)))
+    ads = parse(raw["multi.txt"], True, 70000)
+    threat = parse(raw["tif.mini.txt"], True, 25000)
+    filtered = parse(raw["refilter.txt"], False, 15000)
+    telegram = raw["telegram.txt"].decode().split()
+    require(
+        5 <= len(telegram) <= 100
+        and all(
+            ipaddress.ip_network(net).is_global
+            and ipaddress.ip_network(net).prefixlen >= (24 if ":" in net else 16)
+            for net in telegram
+        ),
 "Некорректный список Telegram",
 )
 groups = runet.verified(raw["runet.dat"], raw["runet.sha256"], valid)
