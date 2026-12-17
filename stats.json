@@ -5,7 +5,7 @@
     "telegram": 14,
     "torrent_hosts": 287,
     "direct": 435,
-    "bytes": 8588541
+    "bytes": 8588579
   },
   "sources": {
     "runet.dat": "https://raw.githubusercontent.com/runetfreedom/russia-v2ray-rules-dat/release/geosite.dat",
@@ -333,8 +333,8 @@
     "youtube": 178
   },
   "output_sha256": {
-    "geosite.dat": "759a8b822647b2a21c556e681d04ffb839df04fee4e6c09c2f4f02f29dc53e5b",
-    "geoip.dat": "ddfd995a23ed0778497f1b3ef6175aae67799121e0706d7c4c1bec5383fbb80a"
+    "geosite.dat": "2e09a8f862dcdc84159a87f2782dc1234191e6e7b68c13ca8d220741f8485729",
+    "geoip.dat": "ea2d270c827eab1dc6738ad16ababe75ad4f2f92c6d3f866b53013ebdde38126"
   },
   "checks": {
     "github.com": "proxy",
